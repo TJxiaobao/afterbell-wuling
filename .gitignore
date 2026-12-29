@@ -1,0 +1,40 @@
+# Godot editor caches, generated project data, and local export secrets
+.godot/
+.import/
+.export/
+export_credentials.cfg
+*.translation
+*.tmp
+*.temp
+
+# Local environments and distribution artifacts
+.DS_Store
+Thumbs.db
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+/engine/
+/builds/
+/shots/
+/checks/
+*.zip
+*.dmg
+*.app/
+*.pck
+*.exe
+*.x86_64
+*.command
+
+# Per-machine configuration and credentials
+.env
+.env.*
+*.key
+*.pub
+*.pem
+*.p12
+*.pfx
+*.keystore
+id_rsa*
+id_ed25519*
+/voices/

@@ -1,0 +1,28 @@
+config_version=5
+[application]
+config/name="等等我啊"
+config/description="雾岭中学怪谈 · 第四遍铃声"
+config/version="0.5.0"
+config/icon="res://bell.svg"
+config/features=PackedStringArray("4.8", "Forward Plus")
+run/main_scene="res://game.tscn"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="AfterBell"
+[display]
+window/size/viewport_width=1440
+window/size/viewport_height=900
+window/size/window_width_override=1280
+window/size/window_height_override=800
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/size/resizable=true
+[rendering]
+renderer/rendering_method="forward_plus"
+rendering_device/driver.macos="metal"
+anti_aliasing/quality/msaa_3d=1
+environment/defaults/default_clear_color=Color(0.008, 0.012, 0.016, 1)
+textures/default_filters/use_nearest_mipmap_filter=false
+[physics]
+common/physics_ticks_per_second=60
+[audio]
+driver/mix_rate=44100
