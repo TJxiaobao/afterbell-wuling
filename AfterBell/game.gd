@@ -23,6 +23,7 @@ var nickname="走读生"
 var addr=""
 var code=""
 var network_error=""
+var show_net=false
 var player_mesh={}
 var previous={}
 var sounds={}
@@ -272,9 +273,12 @@ func artwork(title,subtitle):
 	label(title,96,132,760,117,76,PALE,0,INK)
 
 func home():
+	if room.state=="leaving":return
 	school.dawn=false
 	paused=false
-	room.clear()
+	if room.state=="playing" and room.role=="client":flush("leaving")
+	await room.leave()
+	if exiting:return
 	clear_bodies()
 	flush("home")
 	eyebrow("夜 自 习")
@@ -289,7 +293,7 @@ func home():
 	button("玩法说明",104,677,154,help_page,false,52)
 	button("设置",272,677,154,settings,false,52)
 	label("单人闯关     /     好友联机  2 – 6 人",104,787,530,42,16,"9caaa3")
-	label("第四遍铃声   0.5.0",1078,792,239,36,15,"9da9a1",2)
+	label("第四遍铃声   0.5.1",1078,792,239,36,15,"9da9a1",2)
 	button("退出",1255,76,94,close_game,false,42)
 	if network_error!="":
 		label(network_error,104,733,820,54,21,"ffac82")
@@ -375,6 +379,12 @@ func failure(msg):
 	home()
 
 func refresh():
+	if room.state=="reconnecting":
+		flush("reconnecting")
+		artwork("正在重连…","网 络 中 断")
+		h.retry=label("",105,267,930,45,23,MUTED)
+		button("取消并退出",104,355,236,home)
+		return
 	if room.state=="end": finish();return
 	if room.state!="lobby": return
 	clear_bodies()
@@ -478,6 +488,7 @@ func hud():
 	h.state=label("",268,149,904,39,19,GOLD,1)
 	h.status=label("",55,136,250,310,17,"d6c5ab")
 	h.status.vertical_alignment=VERTICAL_ALIGNMENT_TOP
+	h.net=label("",750,10,635,32,16,MUTED,2)
 	drawing=preload("res://drawing.gd").new()
 	drawing.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	lay(drawing,0,0,1440,900)
@@ -490,15 +501,15 @@ func begin_play():
 	paused=false
 	var p=sim.actors[room.local]
 	yaw=p.yaw
-	pitch=-.211
+	pitch=p.pitch if room.resuming else -.211
 	elapsed=0.
 	wait_step=0.
 	hit=0.
 	bob=0.
-	last_note=0
+	last_note=sim.notes.back()[0] if room.resuming and not sim.notes.is_empty() else 0
 	old_g=p.g
 	target=room.local
-	intro=5.
+	intro=0. if room.resuming else 5.
 	opening=2.25 if room.role=="practice" and not tour_mode and sim.chapter==1 and photo=="" else 0.
 	previous={}
 	last_hide=-1
@@ -575,8 +586,8 @@ func close_game():
 	exiting=true
 	Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
 	ambient.stop()
-	room.clear()
 	screen_name="closing"
+	await room.leave()
 	await get_tree().create_timer(.16).timeout
 	get_tree().quit()
 
@@ -595,6 +606,7 @@ func _input(event):
 	if event is InputEventKey and event.pressed and not event.echo:
 		opening=0.
 		if event.keycode==KEY_F11: fullscreen()
+		if event.keycode==KEY_F3:show_net=not show_net
 		if event.keycode==KEY_ESCAPE:
 			match screen_name:
 				"play":
@@ -602,7 +614,7 @@ func _input(event):
 					else:pause_page()
 				"pause": resume()
 				"settings": back()
-				"help","online","waiting","chapters": home()
+				"help","online","waiting","chapters","reconnecting": home()
 			return
 		if screen_name=="play":
 			room.latest[1]=yaw
@@ -683,6 +695,7 @@ func _physics_process(_delta):
 	room.command(d.limit_length(),yaw,flags,pitch)
 
 func animate(dt,local_view):
+	if room.role=="client":room.motion.render_tick(dt)
 	for id in player_mesh.keys():
 		if not sim.actors.has(id) or player_mesh[id].get_meta("g")!=sim.actors[id].g:
 			player_mesh[id].queue_free()
@@ -715,8 +728,13 @@ func animate(dt,local_view):
 		var table=p.hide>=0 and sim.lockers[p.hide][2]=="table"
 		a.visible=p.blink<=0 and (not p.g or sim.ghost_active()) and not ((p.hide>=0 and not table) or p.out or id==local_view)
 		var desired=school.pt(p.v,Rules.height_at(p.v,p.f)+p.jh)
-		a.position=desired if a.position.distance_to(desired)>3. else a.position.lerp(desired,min(1.,dt*19))
-		a.rotation.y=lerp_angle(a.rotation.y,p.yaw,min(1.,dt*18))
+		var pose=room.motion.remote(id) if room.role=="client" else []
+		if not pose.is_empty():
+			a.position=room.motion.smooth_remote(a.position,pose[0],dt)
+			a.rotation.y=lerp_angle(a.rotation.y,pose[1],minf(1.,dt*30.))
+		else:
+			a.position=desired if a.position.distance_to(desired)>3. else a.position.lerp(desired,min(1.,dt*19))
+			a.rotation.y=lerp_angle(a.rotation.y,p.yaw,min(1.,dt*18))
 		if table:a.position=school.pt(sim.lockers[p.hide][1],4.*p.f)
 		school.pose(a,p,dt)
 		a.get_node("Nick").visible=p.hide<0 and not p.g and not sim.actors[room.local].g and p.v.distance_to(sim.actors[local_view].v)<9.
@@ -735,6 +753,9 @@ func _process(dt):
 	var menu=room.state not in ["playing","end"]
 	school.tick(dt,menu)
 	school.world.tonemap_exposure=light_amount*(.87 if menu else 1.)
+	if screen_name=="reconnecting":
+		var left=maxi(0,ceili((room.reconnect_until-Time.get_ticks_msec())/1000.))
+		h.retry.text="正在尝试回到本局，剩余 %d 秒。请保持游戏打开。" % left
 	if screen_name=="end":
 		end_time+=dt
 		shade.material.set_shader_parameter("blink",1.-smoothstep(.16,1.26,end_time))
@@ -750,20 +771,29 @@ func _process(dt):
 	if me.out and (not sim.actors.has(target) or sim.actors[target].out or sim.actors[target].g):next_view()
 	var p=sim.actors.get(target,me)
 	animate(dt,target)
-	var active=p.move and p.vy==0 and p.down<=0 and p.hide<0
-	bob+=dt*(15. if p.run else 9.) if active else 0.
+	var predicted=room.role=="client" and target==room.local and not room.motion.actor.is_empty()
+	h.net.text=""
+	if show_net:h.net.text="%d FPS" % Engine.get_frames_per_second()
+	if room.role=="client":
+		var silence=Time.get_ticks_msec()-room.last_packet
+		if silence>400:h.net.text="网络波动  ·  %.1f 秒未收到更新" % (silence/1000.)
+		elif show_net:
+			h.net.text+="    往返 %d ms    更新间隔 %d ms    近期最长 %d ms" % [room.rtt,room.gap_ms,room.max_gap_ms]
+	var gait=room.motion.actor if predicted else p
+	var active=gait.move and gait.vy==0 and p.down<=0 and p.hide<0
+	bob+=dt*(15. if gait.run else 9.) if active else 0.
 	wait_step-=dt
 	if active and wait_step<=0 and not p.g:
 		if sim.broadcast<=0:
 			var k=["step","step2","step3","step4"][footsteps%4]
 			if Rules.stair(p.v):k="stairs"
-			sound(k,-17 if p.low else (-4 if p.run else -8),randf_range(.91,1.07))
+			sound(k,-17 if gait.low else (-4 if gait.run else -8),randf_range(.91,1.07))
 			footsteps+=1
-		wait_step=.318 if p.run else (.61 if p.low else .444)
-	var offset=sin(bob*2.)*(.041 if p.run else .021) if active else .008*sin(elapsed*2.)
+		wait_step=.318 if gait.run else (.61 if gait.low else .444)
+	var offset=sin(bob*2.)*(.041 if gait.run else .021) if active else .008*sin(elapsed*2.)
 	if p.sprain and active:offset-=.145*pow(maxf(0,sin(bob*.67)),2.)
-	var head=.546+.12*p.reach/.19 if p.down>0 else (1.093 if p.low else 1.61)
-	var v=p.v
+	var head=.546+.12*p.reach/.19 if p.down>0 else (1.093 if gait.low else 1.61)
+	var v=room.motion.position(p) if predicted else p.v
 	var slit=false
 	if p.hide>=0:
 		var l=sim.lockers[p.hide]
@@ -777,16 +807,16 @@ func _process(dt):
 		yaw=turn_yaw+clampf(wrapf(yaw-turn_yaw,-PI,PI),-1.12,1.12)
 		pitch=clampf(pitch,-.4,.4)
 	last_hide=p.hide
-	var height=Rules.height_at(p.v,p.f)+p.jh
+	var height=Rules.height_at(v,room.motion.actor.f)+room.motion.actor.jh if predicted else Rules.height_at(p.v,p.f)+p.jh
 	var fall=p.fracture>0.
 	var knee=sin(PI*clampf(p.land/(1.35 if fall else .235),0.,1.)) if p.land>0 else 0.
 	var pos=school.pt(v,height+head+offset-knee*(1.19 if fall else .126))
 	var camera=school.cam
 	var mode=Input.MOUSE_MODE_VISIBLE if me.panel>=0 or photo!="" else Input.MOUSE_MODE_CAPTURED
 	if Input.mouse_mode!=mode:Input.mouse_mode=mode
-	camera.position=camera.position.lerp(pos,1.-exp(-dt*(20 if room.role=="client" else 34))) if camera.position.distance_to(pos)<1.9 else pos
+	camera.position=camera.position.lerp(pos,1.-exp(-dt*(72 if predicted else 34))) if camera.position.distance_to(pos)<1.9 else pos
 	camera.rotation=Vector3(pitch-knee*(.52 if fall else .02),yaw if not me.out else p.yaw,knee*1.14 if fall else .016*knee)
-	camera.fov=lerp(camera.fov,78. if p.run else 71.,minf(dt*6.,1.))
+	camera.fov=lerp(camera.fov,78. if gait.run else 71.,minf(dt*6.,1.))
 	if me.panel in range(7):school.inspect(me.panel)
 	if p.grabbed>0 and player_mesh.has(p.attacker):
 		var ghost=player_mesh[p.attacker]

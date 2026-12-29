@@ -925,7 +925,7 @@ func jump(p):
 	p.vy=6.9
 	notice("","jump",p.v,p.f)
 
-func move_actor(p,dir,yaw,buttons,dt):
+func move_actor(p,dir,yaw,buttons,dt,preview=false):
 	if p.fracture>0 or p.patch>0 or p.blink>0:return
 	p.yaw=yaw
 	p.low=(buttons&2)!=0 and not p.g
@@ -969,7 +969,7 @@ func move_actor(p,dir,yaw,buttons,dt):
 		p.jh+=p.vy*dt-9.75*dt*dt
 		p.vy-=19.5*dt
 		if p.jh<=base and p.vy<0:
-			if p.vy< -3.5:
+			if p.vy< -3.5 and not preview:
 				p.land=.7 if p.fall else .235
 				if p.fall:
 					p.land=1.35
